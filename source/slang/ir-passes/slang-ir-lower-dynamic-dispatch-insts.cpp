@@ -777,10 +777,9 @@ struct UntaggedUnionLoweringContext : public InstPassBase
     }
 
     // Returns true if `type` contains a dynamically dispatched interface, looking through tuples
-    // and arrays; struct fields are left to existential lowering. Type-flow replaces such an
-    // interface with a tagged union in a payload that crosses a dispatched call (see
-    // `getPayloadType`), but does not yet do so inside a tuple or array that is itself stored in an
-    // existential, so we cannot lower that case.
+    // and arrays; struct fields are left to existential lowering. Type-flow replaces each such
+    // interface in a payload with a tagged union (see `getPayloadType`), so no member of an
+    // untagged union holds one.
     //
     static bool holdsInterfaceThroughTuplesOrArrays(IRType* type)
     {

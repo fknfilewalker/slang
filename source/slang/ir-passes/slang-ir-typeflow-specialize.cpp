@@ -986,7 +986,10 @@ struct TypeFlowSpecializationContext
     // on for its termination test, `areInfosEqual`.
     Dictionary<IRWitnessTableSet*, IRTaggedUnionType*> taggedUnionTypeCache;
 
-    IRTaggedUnionType* makeTaggedUnionType(IRWitnessTableSet* tableSet)
+    // The type set holds the payload type of each table's concrete type, so a type that holds an
+    // interface can be packed. `loc` is where we report a concrete type that has no payload type.
+    //
+    IRTaggedUnionType* makeTaggedUnionType(IRWitnessTableSet* tableSet, SourceLoc loc = SourceLoc())
     {
         if (auto cached = taggedUnionTypeCache.tryGetValue(tableSet))
             return *cached;
@@ -994,7 +997,7 @@ struct TypeFlowSpecializationContext
         IRBuilder builder(module);
         HashSet<IRInst*> typeSet;
 
-        // Create a type set out of the base types from each table.
+        // Create a type set out of the payload types of the base types from each table.
         forEachInSet(
             module,
             tableSet,
@@ -1007,7 +1010,9 @@ struct TypeFlowSpecializationContext
                         as<IRUnboundedWitnessTableElement>(witnessTable)->getBaseInterfaceType()));
                     break;
                 case kIROp_WitnessTable:
-                    typeSet.add(as<IRWitnessTable>(witnessTable)->getConcreteType());
+                    typeSet.add(getPayloadTypeOrSelf(
+                        as<IRWitnessTable>(witnessTable)->getConcreteType(),
+                        loc));
                     break;
                 case kIROp_UninitializedWitnessTableElement:
                     typeSet.add(builder.getUninitializedTypeElement(
@@ -1203,7 +1208,12 @@ struct TypeFlowSpecializationContext
         IRBuilder builder(module);
         if (auto interfaceType = as<IRInterfaceType>(type))
         {
-            auto payloadType = makeTaggedUnionOfAllConformances(interfaceType);
+            // `diagnoseCircularConformances` rejects a conformance whose type holds its own
+            // interface before type-flow runs, so the recursion through conformances ends.
+            SLANG_RELEASE_ASSERT(payloadInterfacesInProgress.add(interfaceType));
+            auto payloadType = makeTaggedUnionOfAllConformances(interfaceType, loc);
+            payloadInterfacesInProgress.remove(interfaceType);
+
             if (!payloadType)
                 payloadInterfacesWithoutConformances.addIfNotExists(interfaceType, loc);
             return payloadType;
@@ -2583,8 +2593,9 @@ struct TypeFlowSpecializationContext
 
         // Concrete case.
         if (as<IRWitnessTable>(witnessTable))
-            return makeTaggedUnionType(as<IRWitnessTableSet>(
-                builder.getSingletonSet(kIROp_WitnessTableSet, witnessTable)));
+            return makeTaggedUnionType(
+                as<IRWitnessTableSet>(builder.getSingletonSet(kIROp_WitnessTableSet, witnessTable)),
+                inst->sourceLoc);
 
         // Get the witness table info
         auto witnessTableInfo = tryGetInfo(context, witnessTable);
@@ -2593,7 +2604,9 @@ struct TypeFlowSpecializationContext
             return none();
 
         if (auto elementOfSetType = as<IRElementOfSetType>(witnessTableInfo))
-            return makeTaggedUnionType(cast<IRWitnessTableSet>(elementOfSetType->getSet()));
+            return makeTaggedUnionType(
+                cast<IRWitnessTableSet>(elementOfSetType->getSet()),
+                inst->sourceLoc);
 
         SLANG_UNEXPECTED("Unexpected witness table info type in analyzeMakeExistential");
     }
@@ -7571,6 +7584,15 @@ struct TypeFlowSpecializationContext
             witnessTableTag = upcastSet(&builder, inst->getWitnessTable(), makeTagType(tableSet));
         }
 
+        // The type set holds payload types, so we widen a value of a concrete table's type to its
+        // payload type before packing it.
+        auto value = inst->getWrappedValue();
+        if (auto witnessTable = as<IRWitnessTable>(inst->getWitnessTable()))
+            value = upcastSet(
+                &builder,
+                value,
+                getPayloadTypeOrSelf(witnessTable->getConcreteType(), inst->sourceLoc));
+
         // Create the appropriate any-value type
         auto effectiveType = typeSet->isSingleton()
                                  ? (IRType*)typeSet->getElement(0)
@@ -7578,8 +7600,8 @@ struct TypeFlowSpecializationContext
 
         // Pack the value
         auto packedValue = as<IRUntaggedUnionType>(effectiveType)
-                               ? builder.emitPackAnyValue(effectiveType, inst->getWrappedValue())
-                               : inst->getWrappedValue();
+                               ? builder.emitPackAnyValue(effectiveType, value)
+                               : value;
 
         auto taggedUnionType = getLoweredType(taggedUnion);
 
@@ -8638,7 +8660,9 @@ struct TypeFlowSpecializationContext
 
     // Return the tagged union over all witness tables of `interfaceType`, which is the info of a
     // value that can hold any conforming type, or null if the interface has no conformances.
-    IRTaggedUnionType* makeTaggedUnionOfAllConformances(IRInterfaceType* interfaceType)
+    IRTaggedUnionType* makeTaggedUnionOfAllConformances(
+        IRInterfaceType* interfaceType,
+        SourceLoc loc = SourceLoc())
     {
         HashSet<IRInst*>& tables = *module->getContainerPool().getHashSet<IRInst>();
         collectExistentialTables(interfaceType, tables);
@@ -8647,7 +8671,8 @@ struct TypeFlowSpecializationContext
         {
             IRBuilder builder(module);
             result = makeTaggedUnionType(
-                cast<IRWitnessTableSet>(builder.getSet(kIROp_WitnessTableSet, tables)));
+                cast<IRWitnessTableSet>(builder.getSet(kIROp_WitnessTableSet, tables)),
+                loc);
         }
         module->getContainerPool().free(&tables);
         return result;
@@ -8768,6 +8793,9 @@ struct TypeFlowSpecializationContext
 
     // Non-concrete types that `getPayloadType` already diagnosed as having no payload type.
     HashSet<IRInst*> diagnosedUnsupportedPayloadTypes;
+
+    // Interfaces whose payload type `getPayloadType` is computing.
+    HashSet<IRInst*> payloadInterfacesInProgress;
 
     // Emit error 33180 for an invalid existential specialization, deduplicating by `dedupKey`.
     // Returns true if the diagnostic was emitted (first time for this key).
