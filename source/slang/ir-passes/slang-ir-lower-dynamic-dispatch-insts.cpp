@@ -696,8 +696,7 @@ struct UntaggedUnionLoweringContext : public InstPassBase
     void lowerUntaggedUnionType(IRUntaggedUnionType* untaggedUnionType)
     {
         // An AnyValue cannot hold an interface, so each member must be a payload type, in which
-        // tagged unions replace the interfaces. Type-flow does not yet do so for an array or tuple
-        // of interfaces that is stored in an existential, so such a type fails here.
+        // tagged unions replace the interfaces.
         for (UInt i = 0; i < untaggedUnionType->getSet()->getCount(); i++)
         {
             if (auto type = as<IRType>(untaggedUnionType->getSet()->getElement(i)))
