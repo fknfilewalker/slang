@@ -4656,7 +4656,8 @@ $(type_info.return_type) $(type_info.method_name)(
 
     IRGetTagFromTaggedUnion* emitGetTagFromTaggedUnion(IRInst* tag)
     {
-        auto taggedUnionType = cast<IRTaggedUnionType>(tag->getDataType());
+        auto taggedUnionType = as<IRTaggedUnionType>(tag->getDataType());
+        SLANG_ASSERT(taggedUnionType);
 
         IRInst* set = taggedUnionType->getWitnessTableSet();
         auto tableTagType =
@@ -4668,7 +4669,8 @@ $(type_info.return_type) $(type_info.method_name)(
 
     IRGetTypeTagFromTaggedUnion* emitGetTypeTagFromTaggedUnion(IRInst* tag)
     {
-        auto taggedUnionType = cast<IRTaggedUnionType>(tag->getDataType());
+        auto taggedUnionType = as<IRTaggedUnionType>(tag->getDataType());
+        SLANG_ASSERT(taggedUnionType);
 
         IRInst* typeSet = taggedUnionType->getTypeSet();
         auto typeTagType =
@@ -4680,7 +4682,8 @@ $(type_info.return_type) $(type_info.method_name)(
 
     IRGetValueFromTaggedUnion* emitGetValueFromTaggedUnion(IRInst* taggedUnion)
     {
-        auto taggedUnionType = cast<IRTaggedUnionType>(taggedUnion->getDataType());
+        auto taggedUnionType = as<IRTaggedUnionType>(taggedUnion->getDataType());
+        SLANG_ASSERT(taggedUnionType);
 
         IRTypeSet* typeSet = taggedUnionType->getTypeSet();
         IRType* valueOfTypeSetType = nullptr;
