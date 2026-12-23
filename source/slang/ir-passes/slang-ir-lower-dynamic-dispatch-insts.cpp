@@ -1265,6 +1265,16 @@ struct TaggedUnionLoweringContext : public InstPassBase
     {
     }
 
+    // Returns true if `type` is the tuple of a tag and a value that `lowerTaggedUnionType` makes.
+    // Otherwise it is the only element type of the union, which can be a tuple as well.
+    //
+    static bool isTagAndValueTuple(IRInst* type)
+    {
+        auto tupleType = as<IRTupleType>(type);
+        return tupleType && tupleType->getOperandCount() == 2 &&
+               as<IRSetTagType>(tupleType->getOperand(0));
+    }
+
     // Extract the required components from an interface-typed value
     // and create a tagged union tuple from the result.
     //
@@ -1277,7 +1287,7 @@ struct TaggedUnionLoweringContext : public InstPassBase
         auto baseInterfaceValue = val;
 
         // Singleton case: the tagged union was lowered directly to the element type.
-        if (!as<IRTupleType>(targetType))
+        if (!isTagAndValueTuple(targetType))
         {
             auto existentialVal = builder->emitExtractExistentialValue(
                 (IRType*)builder->emitExtractExistentialType(baseInterfaceValue),
@@ -1320,7 +1330,7 @@ struct TaggedUnionLoweringContext : public InstPassBase
         IRWitnessTableSet* witnessTableSet = nullptr)
     {
         // Singleton case: the tagged union was lowered directly to the element type.
-        if (!as<IRTupleType>(taggedUnionType))
+        if (!isTagAndValueTuple(taggedUnionType))
         {
             SLANG_ASSERT(witnessTableSet && witnessTableSet->isSingleton());
             auto witnessTable = witnessTableSet->getElement(0);
@@ -1561,7 +1571,7 @@ struct TaggedUnionLoweringContext : public InstPassBase
 
         // Singleton case: the tagged union was lowered directly to the element type,
         // so GetValue is a no-op.
-        if (!as<IRTupleType>(tupleVal->getDataType()))
+        if (!isTagAndValueTuple(tupleVal->getDataType()))
         {
             inst->replaceUsesWith(tupleVal);
             inst->removeAndDeallocate();
@@ -1641,7 +1651,7 @@ struct TaggedUnionLoweringContext : public InstPassBase
         builder.setInsertAfter(inst);
 
         // Singleton case: MakeTaggedUnion is a no-op, just use the value directly.
-        if (!as<IRTupleType>(inst->getDataType()))
+        if (!isTagAndValueTuple(inst->getDataType()))
         {
             auto val = inst->getOperand(2);
             if (val->getDataType() != inst->getDataType())
