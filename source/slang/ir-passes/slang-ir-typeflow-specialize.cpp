@@ -8799,12 +8799,35 @@ struct TypeFlowSpecializationContext
     {
         HashSet<IRInst*>& tables = *module->getContainerPool().getHashSet<IRInst>();
         collectExistentialTables(interfaceType, tables);
+        conformanceCountAtFirstUse.addIfNotExists(interfaceType, tables.getCount());
         IRTaggedUnionType* result = nullptr;
         if (tables.getCount() != 0)
         {
             IRBuilder builder(module);
             result = makeTaggedUnionType(
                 cast<IRWitnessTableSet>(builder.getSet(kIROp_WitnessTableSet, tables)));
+        }
+        module->getContainerPool().free(&tables);
+        return result;
+    }
+
+    // Returns true if an interface has got a conformance since `makeTaggedUnionOfAllConformances`
+    // first looked for its conformances. Propagation creates one when it specializes a generic
+    // witness table, and a union that we took before then lacks it.
+    //
+    bool hasNewConformances()
+    {
+        HashSet<IRInst*>& tables = *module->getContainerPool().getHashSet<IRInst>();
+        bool result = false;
+        for (const auto& [interfaceType, count] : conformanceCountAtFirstUse)
+        {
+            tables.clear();
+            collectExistentialTables(interfaceType, tables);
+            if (tables.getCount() != count)
+            {
+                result = true;
+                break;
+            }
         }
         module->getContainerPool().free(&tables);
         return result;
@@ -8851,6 +8874,15 @@ struct TypeFlowSpecializationContext
         //    instructions), then function scope.
         //
         performInformationPropagation();
+
+        // The infos of this run do not agree on the conformances of an interface that got one
+        // during propagation, so we discard them. The next run finds all of them from the start.
+        if (hasNewConformances())
+        {
+            needsRerun = true;
+            return false;
+        }
+
         diagnoseTypesWithoutPayloadType();
 
         if (sink->getErrorCount() > 0)
@@ -8920,6 +8952,13 @@ struct TypeFlowSpecializationContext
     // Interfaces already reported with E50100 "no type conformances", or already checked for it
     // by `diagnoseUnresolvedLookupWitnesses`.
     HashSet<IRInst*> diagnosedNoTypeConformancesInterfaces;
+
+    // The number of conformances that each interface had when we first took the union of all of
+    // them.
+    Dictionary<IRInterfaceType*, Index> conformanceCountAtFirstUse;
+
+    // Set by `processModule` if the run has to be repeated with a new context.
+    bool needsRerun = false;
 
     // Types without a payload type, each with the location of the first use.
     OrderedDictionary<IRInst*, SourceLoc> typesWithoutPayloadType;
@@ -9019,9 +9058,14 @@ bool specializeDynamicInsts(
     SpecializationContext* outerContext,
     bool shouldReportDynamicDispatchSites)
 {
-    TypeFlowSpecializationContext
-        context(module, target, sink, outerContext, shouldReportDynamicDispatchSites);
-    return context.processModule();
+    for (;;)
+    {
+        TypeFlowSpecializationContext
+            context(module, target, sink, outerContext, shouldReportDynamicDispatchSites);
+        bool hasChanges = context.processModule();
+        if (!context.needsRerun)
+            return hasChanges;
+    }
 }
 
 } // namespace Slang
